@@ -422,18 +422,47 @@ Phases 2 to 4.
 | Conley certificate design is harder than expected | It is the last phase; Morse graphs are fully certified before it starts |
 | Checker cost | Linear time; the SCC check is a few passes over the CSR |
 
-## 9. Decisions needed from you
+## 9. Decisions (accepted 2026-12-09: the recommendations below)
 
-1. **Exact cover or C++-compatible padded cover** as the engine's final
-   default. Both are sound once the kernel's containment check passes. The
-   exact cover gives slightly smaller graphs and needs no extra check pass, but
-   it changes outputs for images within about $2^{-50}$ of the domain width
-   from a grid line. Recommendation: padded cover in Phase 4, exact cover
-   afterwards.
-2. **Drop-in `_cmgdb` (same API) or a new API.** Recommendation: drop-in, since
-   the existing test suite and benchmark references then serve as the oracle.
-3. **Scope of the first Rust release:** `AtlasModel`, periodic axes,
-   `MorseSetReachability`.
-4. **Is C1's algebraic statement enough,** or is formalizing the topological
-   Conley theory a goal in its own right?
-5. **May Phase 0 fall back to Aeneas** if Anneal cannot prove (b) to (d)?
+1. **Cover.** The engine keeps the C++-compatible padded cover in Phase 4, and
+   the kernel checks that it contains the exact one. Switching the engine to
+   the exact cover is a later, separate change with `--update-refs`. The exact
+   cover gives slightly smaller graphs and needs no containment pass, but it
+   changes outputs for images within about $2^{-50}$ of the domain width from a
+   grid line.
+2. **API.** The Rust extension is a drop-in `_cmgdb` with the same Python API,
+   so the existing tests and benchmark references serve as the oracle.
+3. **First Rust release.** It includes everything the C++ release has. Port
+   `AtlasModel`, periodic axes and `MorseSetReachability` last in Phase 4; prove
+   only the non-periodic `Model` path at first.
+4. **Conley.** C1's algebraic statement is the goal. Formalizing the
+   topological Conley theory is out of scope.
+5. **Verifier.** Phase 0 runs the four spike functions through both Anneal and
+   Aeneas. Anneal is primary if it proves them; otherwise Aeneas is.
+
+## 10. How the work is organized
+
+- **Repository.** Everything lives in this repository, in two new top-level
+  folders, `rust/` and `proofs/`. Neither is a build input of the current
+  package, and neither is in the path filter of `.github/workflows/wheels.yml`.
+  So they can be merged into `master` phase by phase without affecting releases
+  until the cutover. There is no long-lived port branch that drifts from
+  `master`.
+- **Branches and pull requests.**
+  - Each piece of work (a spike, a kernel module with its proof, a ported
+    header) goes on a short-lived branch.
+  - It is merged through a pull request: a reviewable diff plus CI results.
+  - A phase is a few pull requests.
+- **CI.** A new workflow, `.github/workflows/rust.yml`, runs on pull requests
+  that touch `rust/` or `proofs/`:
+  - `cargo test`;
+  - the Lean build, with Mathlib's prebuilt cache;
+  - `cargo anneal verify` (or the Aeneas equivalent);
+  - from Phase 3 on, the Python suite with `CMGDB_BACKEND=rust`.
+- **Owner's role.** Review the theorem statements (the Lean `theorem` lines and
+  §3), decide on anything that changes outputs, and merge. The proofs are
+  checked mechanically, so reviewing them line by line is not needed; what needs
+  human review is that the statements say what is intended.
+- **Cutover (Phase 6).** `pyproject.toml` switches from scikit-build-core to
+  maturin, and the wheels contain the Rust extension. Users keep installing
+  `CMGDB` the same way.
