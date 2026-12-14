@@ -139,12 +139,17 @@ the native reachability queries, `ComputeConleyIndexForCells`, and
 Prebuilt wheels are attached to each
 [fork release](https://github.com/bernardorivas/CMGDB/releases) for CPython
 3.11-3.13 on manylinux x86_64 and macOS arm64. To install the most recent
-release, `1.5.3+fork.8`:
+release, `1.5.3+fork.9`:
 
-	pip install cmgdb==1.5.3+fork.8 \
-	  --find-links https://github.com/bernardorivas/CMGDB/releases/expanded_assets/v1.5.3%2Bfork.8
+	pip install cmgdb==1.5.3+fork.9 \
+	  --find-links https://github.com/bernardorivas/CMGDB/releases/expanded_assets/v1.5.3%2Bfork.9
 
-The version pin selects this fork. The `--find-links` option tells pip where to find its wheels. Release `1.5.3+fork.8` speeds up checked Conley index computations. It includes the upstream v1.5.2 merge and its `PlotMorseSets3D` function.
+The version pin selects this fork. The `--find-links` option tells pip where
+to find its wheels. Release `1.5.3+fork.9` reduces memory use in transition
+graphs and cubical homology, speeds up uniform-grid computations, and adds
+streaming Torch maps and RK4 integration. CUDA and Apple MPS execution are
+experimental. The new 3D examples show how to plot the resulting Morse sets
+and Conley indices.
 
 To build the current tree from source you need a C++17 compiler and
 [Boost](https://www.boost.org/) 1.66 or later (chrono, thread and
