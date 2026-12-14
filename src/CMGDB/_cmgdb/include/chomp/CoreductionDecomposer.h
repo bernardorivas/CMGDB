@@ -134,11 +134,13 @@ inline void CoreductionDecomposer::decompose ( Complex & complex ) {
   std::vector < std::vector < int > > 
   bd_count ( D + 2 );
   
-  // Initialize the boundary count structure. 
+  // Reuse the chain buffers across cells instead of allocating per incidence list.
+  Chain bd, cbd;
   for ( int d = 0; d <= D; ++ d ) {
     bd_count [ d ] . resize ( complex . size ( d ) );
     for ( Index i = 0; i < complex . size ( d ); ++ i ) {
-      Chain bd = complex . boundary ( i, d );
+      bd () . clear ();
+      complex . boundary ( &bd, i, d );
       bd_count [ d ] [ i ] = bd () . size ();
     }
   }
@@ -174,7 +176,8 @@ inline void CoreductionDecomposer::decompose ( Complex & complex ) {
 #define CBDPROCESS(i,d)                                     \
 {                                                           \
   paired [ d ] [ i ] = true;                                \
-  Chain cbd = complex . coboundary ( i, d );                \
+  cbd () . clear ();                                        \
+  complex . coboundary ( &cbd, i, d );                       \
   BOOST_FOREACH ( const Term & t, cbd () ) {                \
     Index newcount = -- bd_count [ d + 1 ] [ t . index () ];\
     if ( newcount == 1 )                                    \
@@ -199,8 +202,10 @@ inline void CoreductionDecomposer::decompose ( Complex & complex ) {
 
       Index ki = candidate . first;
       int kd = candidate . second;
-      // Determine the connection
-      Chain bd = complex . boundary ( ki, kd );
+      // The last unpaired face may have been removed since enqueueing.
+      if ( bd_count [ kd ] [ ki ] == 0 ) continue;
+      bd () . clear ();
+      complex . boundary ( &bd, ki, kd );
       Index qi;
       int qd = kd - 1;
       Ring connection ( 0 ); // If queen is already paired, this remains 0

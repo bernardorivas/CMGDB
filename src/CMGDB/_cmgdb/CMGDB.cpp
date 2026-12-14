@@ -476,7 +476,8 @@ static MorseGraph ComputeMorseGraphCore (
       // the batched evaluator when the model provides one, chunked by the
       // same batch_chunk_size that governs the transition-graph passes.
       ChompMap chomp_map ( map, options . chunk_size );
-      chomp::ConleyIndex ( conley . get (), *phase_space_chomp, subset, chomp_map );
+      chomp::ConleyIndex ( conley . get (), *phase_space_chomp, subset, chomp_map,
+                           options . chunk_size );
     }
   }
 

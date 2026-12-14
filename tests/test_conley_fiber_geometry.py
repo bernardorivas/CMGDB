@@ -20,6 +20,8 @@ def test_cubical_fiber_geometry(tmp_path):
             include_paths.append(Path(root) / "include")
     if boost_include := os.environ.get("BOOST_INCLUDEDIR"):
         include_paths.append(Path(boost_include))
+    # The manylinux wheel job installs the versioned EPEL Boost headers.
+    include_paths.append(Path("/usr/include/boost1.78"))
     includes = [f"-I{path}" for path in include_paths if path.is_dir()]
     build = subprocess.run(
         [compiler, "-std=c++17", "-O2", *includes, str(source), "-o", str(executable)],

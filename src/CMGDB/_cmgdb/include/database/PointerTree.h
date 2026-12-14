@@ -139,7 +139,13 @@ PointerTree::assign ( std::shared_ptr<const CompressedTree> compressed ) {
   parity_ . clear ();
   isleaf_ . clear ();
   size_ = 0;
-  if ( compressed -> leafCount () == 0 ) return;
+  const size_t leaves = compressed -> leafCount ();
+  if ( leaves == 0 ) return;
+  // Invalid leaves are the only preorder entries skipped below.
+  const size_t retained = N - ( valid_sequence . size () - leaves );
+  nodes_ . reserve ( retained );
+  parity_ . reserve ( retained );
+  isleaf_ . reserve ( retained );
   Tree::iterator sentinel ( -1 );
   path_to_root . push ( std::make_pair (sentinel, 0) );
   int64_t last_encountered_leaf = -1;

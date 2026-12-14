@@ -96,8 +96,11 @@ CMGDB_MAPGRAPH_HARD_MAX_CACHE_BYTES=3000000000 \
 python run.py
 ```
 
-The native byte limit counts `int64` offsets and the capacity of the native
-`uint64` target vector. It is checked before offset reserve and before every
+The native byte limit counts 8-byte offsets and target vector capacity for
+each cache. The returned graph uses 8-byte targets. The temporary cache used
+to compute Morse sets and reachability uses 4-byte targets on grids with
+at most `2^32` vertices and 8 bytes above that threshold. The limit is
+checked before offset reserve and before every
 edge-buffer reserve/append. It cannot include an individual callback row or
 optimized batch until that callback has returned, and it does not cover the
 grid, Morse graph, or application provenance. The three variables are unset by

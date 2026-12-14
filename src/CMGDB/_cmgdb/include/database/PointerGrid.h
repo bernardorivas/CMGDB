@@ -112,6 +112,10 @@ PointerGrid::spawn ( void ) const {
 
 inline void 
 PointerGrid::rebuild ( std::shared_ptr<const CompressedTreeGrid> compressed ) {
+  // TreeGrid::assign already has both counts. Avoid growing and copying
+  // the lookup arrays while rebuilding a large initial grid.
+  grid_iterators_ . reserve ( tree () . size () );
+  tree_iterators_ . reserve ( size_ );
   rebuildFromTree ();
 }
 

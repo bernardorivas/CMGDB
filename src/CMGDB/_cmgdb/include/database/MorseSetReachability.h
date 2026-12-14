@@ -204,11 +204,6 @@ private:
       work_stack . push_back ( geometric_region );
     }
 
-    static const int64_t INT_PHASE_WIDTH = static_cast<int64_t> ( 1 ) << 60;
-    static const int64_t TRUNCATION_ERROR = static_cast<int64_t> ( 1 ) << 10;
-    const Real bignum ( static_cast<Real> ( INT_PHASE_WIDTH ) );
-
-    RectGeo region ( dimension_ );
     std::vector<int64_t> LB ( dimension_ );
     std::vector<int64_t> UB ( dimension_ );
     std::vector<int64_t> NLB ( dimension_ );
@@ -220,38 +215,18 @@ private:
 
       bool out_of_bounds = false;
       for ( int d = 0; d < dimension_; ++ d ) {
-        region . lower_bounds [ d ] =
-          ( GR . lower_bounds [ d ] - bounds_ . lower_bounds [ d ] ) /
-          ( bounds_ . upper_bounds [ d ] - bounds_ . lower_bounds [ d ] );
-        region . upper_bounds [ d ] =
-          ( GR . upper_bounds [ d ] - bounds_ . lower_bounds [ d ] ) /
-          ( bounds_ . upper_bounds [ d ] - bounds_ . lower_bounds [ d ] );
-        if ( region . upper_bounds [ d ] < Real ( 0 ) or
-             region . lower_bounds [ d ] > Real ( 1 ) ) {
+        if ( !cmgdb_detail::cover_interval (
+                GR . lower_bounds [ d ], GR . upper_bounds [ d ],
+                bounds_ . lower_bounds [ d ], width [ d ], LB [ d ], UB [ d ] ) ) {
           out_of_bounds = true;
           break;
         }
-        if ( region . lower_bounds [ d ] < Real ( 0 ) )
-          region . lower_bounds [ d ] = Real ( 0 );
-        if ( region . lower_bounds [ d ] > Real ( 1 ) )
-          region . lower_bounds [ d ] = Real ( 1 );
-        if ( region . upper_bounds [ d ] < Real ( 0 ) )
-          region . upper_bounds [ d ] = Real ( 0 );
-        if ( region . upper_bounds [ d ] > Real ( 1 ) )
-          region . upper_bounds [ d ] = Real ( 1 );
-
-        LB [ d ] = static_cast<int64_t> ( bignum * region . lower_bounds [ d ] )
-          - TRUNCATION_ERROR;
-        UB [ d ] = static_cast<int64_t> ( bignum * region . upper_bounds [ d ] )
-          + TRUNCATION_ERROR;
-        if ( LB [ d ] < 0 ) LB [ d ] = 0;
-        if ( UB [ d ] > INT_PHASE_WIDTH ) UB [ d ] = INT_PHASE_WIDTH;
       }
       if ( out_of_bounds ) continue;
 
       for ( int d = 0; d < dimension_; ++ d ) {
         NLB [ d ] = 0;
-        NUB [ d ] = INT_PHASE_WIDTH;
+        NUB [ d ] = cmgdb_detail::phase_width;
       }
       rectDFS ( 0, 0, LB, UB, NLB, NUB, results );
     }

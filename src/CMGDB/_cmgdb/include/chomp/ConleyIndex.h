@@ -8,6 +8,8 @@
 #ifndef CHOMP_CONLEYINDEX_H
 #define CHOMP_CONLEYINDEX_H
 
+#include <algorithm>
+#include <iterator>
 #include <memory>
 #include <type_traits>
 
@@ -73,7 +75,7 @@ template < class Grid, class Subset, class Map > void
 ConleyIndex ( ConleyIndex_t * output,
 		           const Grid & grid,
 		           const Subset & S,
-		      /* const */ Map & F ) {
+		      /* const */ Map & F, size_t gather_chunk_size = 0 ) {
   /* Method.
   1. Let F be the combinatorial map on "grid" that "f" induces
   2. Generate a combinatorial index pair (X, A)
@@ -98,79 +100,43 @@ ConleyIndex ( ConleyIndex_t * output,
   */
   
   typedef typename Grid::GridElement Cell;
-  typedef std::map < Cell, Subset > Combinatorial_Map;
-  
   int depth = grid . getDepth ( S );
-  
-  //std::cout << "Conley Index. S . size () " << S . size () << "\n";
-  //std::cout << "Conley Index. getDepth(S) returned " << depth << "\n";
-  
-  //clock_t start, start0, stop;
-  //std::cout << "Conley Index. Preparing computation...\n";
-  //start0 = start = clock ();
-  
-  /* Construct G on S, and also X and S in hash set forms called X_cells and S_cells */
-  // note: All cells in X may be obtained as images of cells in S.
-  typedef boost::unordered_set<Cell> CellDictionary;
-  CellDictionary X_cells;
-  CellDictionary S_cells;
-  Combinatorial_Map G;
-  // Evaluate the map on every cell of S through F.images, which batches the
-  // evaluations when the underlying map supports it (one call per chunk
-  // instead of one per cell). Covering the images in the gathering order
-  // reproduces the insertion sequence of the former per-cell loop exactly.
-  typedef decltype ( grid . geometry ( typename Grid::GridElement () ) ) Geometry;
-  std::vector < Geometry > S_geometries;
-  S_geometries . reserve ( S . size () );
-  BOOST_FOREACH ( Cell cell, S ) {
-    S_cells . insert ( cell );
-    S_geometries . push_back ( grid . geometry ( cell ) );
-  } /* boost_foreach */
-  std::vector < Geometry > S_images = F . images ( S_geometries );
-  std::insert_iterator<CellDictionary> Xc_ii ( X_cells, X_cells . begin () );
-  for ( size_t k = 0; k < S_images . size (); ++ k ) {
-    std::vector < typename Grid::GridElement > image =
-      grid . cover ( S_images [ k ] );
-    std::copy ( image . begin (), image . end (), Xc_ii );
-  }
-  /* Construct X and A */
-  // note: The cells in A are those in X not in S.
   Subset X, A;
-  std::insert_iterator<Subset> X_ii ( X, X . begin () );
-  std::insert_iterator<Subset> A_ii ( A, A . begin () );
-  BOOST_FOREACH ( Cell cell, X_cells ) {
-    * X_ii ++ = cell;
-    if ( S_cells . count ( cell ) == 0 ) {
-      * A_ii ++ = cell;
-      
+  bool touches_boundary = false;
+  {
+    // Keep at most one batch of geometries and their images. Build X in
+    // the original insertion order, then release both membership tables
+    // before constructing the cubical complexes. A zero chunk size keeps
+    // S together for callers supplying a precomputed image of the whole set.
+    boost::unordered_set<Cell> X_cells, S_cells;
+    typedef decltype ( grid . geometry ( Cell () ) ) Geometry;
+    std::vector<Geometry> batch;
+    const size_t limit = gather_chunk_size ? std::min<size_t> ( gather_chunk_size, S . size () )
+                                           : S . size ();
+    batch . reserve ( limit );
+    auto flush = [&] () {
+      touches_boundary = touches_boundary || TouchesPhaseSpaceBoundary ( grid, batch );
+      for ( const auto & image : F . images ( batch ) ) {
+        const auto targets = grid . cover ( image );
+        for ( Cell target : targets ) X_cells . insert ( target );
+      }
+      batch . clear ();
+    };
+    for ( Cell cell : S ) {
+      S_cells . insert ( cell );
+      batch . push_back ( grid . geometry ( cell ) );
+      if ( batch . size () == limit ) flush ();
     }
-  } /* boost_foreach */ 
-  
-  // BEGIN DEBUG
-  //std::cout << "Conley Index. getDepth(A) returned " << grid . getDepth ( A ) << "\n";
-  // END DEBUG
+    if ( !batch . empty () ) flush ();
 
-  /* Compute G for domain cells in A */
-#if 0
-  // note: we restrict the ranges to A 
-  BOOST_FOREACH ( Cell cell, A ) {
-    Subset image;
-    std::insert_iterator<Subset> image_ii ( image, image . end () );
-    grid . cover ( image_ii, F ( grid . geometry ( grid . find ( cell ) ) ) );
-    G [ cell ] = Subset ();
-    std::insert_iterator<Subset> G_ii ( G [ cell ], G [ cell ] . begin () );
-    BOOST_FOREACH ( Cell image_cell, image ) {
-      if ( X_cells . count ( image_cell ) != 0 ) * G_ii ++ = image_cell; // better to look in A_cells, but i didn't make it
+    auto x_out = std::inserter ( X, X . begin () );
+    auto a_out = std::inserter ( A, A . begin () );
+    for ( Cell cell : X_cells ) {
+      *x_out++ = cell;
+      if ( !S_cells . count ( cell ) ) *a_out++ = cell;
     }
-    
-  } /* boost_foreach */  
-#endif
-  
-  //stop = clock ();
-  //std::cout << "Conley Index computation prepared as relative map homology problem.\n";
-  //std::cout << "Elapsed time = " << (float) ( stop - start ) / (float) CLOCKS_PER_SEC << "\n";
-  //start = clock ();
-  
+  }
+
 #ifdef CMG_VERBOSE
   std::cout << "ConleyIndex: calling RelativeMapHomology.\n";
 #endif
@@ -187,7 +153,7 @@ ConleyIndex ( ConleyIndex_t * output,
   // pair for r o f. Near the invariant set r o f equals f, so the two have
   // the same Conley index. If S touches the boundary, neither need hold,
   // and the index is left undefined.
-  if ( error_code == 2 && not TouchesPhaseSpaceBoundary ( grid, S_geometries ) ) {
+  if ( error_code == 2 && not touches_boundary ) {
     output -> data () . clear ();
     error_code = RelativeMapHomology ( &(output -> data ()), grid, X, A, grid, X, A, F, depth, true );
   }

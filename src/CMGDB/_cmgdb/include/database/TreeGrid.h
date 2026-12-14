@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <memory>
+#include <algorithm>
 #include <vector>
 #include <stack>
 #include <deque>
@@ -24,6 +25,29 @@
 #include <boost/unordered_set.hpp>
 #include "boost/serialization/vector.hpp"
 #include "boost/serialization/serialization.hpp"
+
+namespace cmgdb_detail {
+
+// Shared by the tree walk, the complete-grid cache and fixed-grid reachability.
+// Test for escape before widening. A point just outside the domain stays out.
+constexpr int phase_bits = 60;
+constexpr int64_t phase_width = int64_t ( 1 ) << phase_bits;
+
+inline bool
+cover_interval ( Real lower, Real upper, Real origin, Real width,
+                 int64_t & lo, int64_t & hi ) {
+  const Real a = ( lower - origin ) / width;
+  const Real b = ( upper - origin ) / width;
+  if ( b < 0 || a > 1 ) return false;
+  constexpr int64_t tolerance = int64_t ( 1 ) << 10;
+  lo = static_cast<int64_t> ( phase_width * std::clamp ( a, 0.0, 1.0 ) ) - tolerance;
+  hi = static_cast<int64_t> ( phase_width * std::clamp ( b, 0.0, 1.0 ) ) + tolerance;
+  if ( lo < 0 ) lo = 0;
+  if ( hi > phase_width ) hi = phase_width;
+  return true;
+}
+
+} // namespace cmgdb_detail
 
 // Declaration
 class TreeGrid : public Grid {
@@ -702,7 +726,6 @@ TreeGrid::coverAccept ( const RectGeo & visitor ) const  {
   }
   
     // Initialize variables
-  RectGeo region ( dimension_ );
   // Scratch buffers, kept between calls to save allocations. They are per
   // thread because covers on different threads can overlap, even on
   // different grids (ComputeConleyIndexForCells covers with the GIL
@@ -775,40 +798,14 @@ TreeGrid::coverAccept ( const RectGeo & visitor ) const  {
     //std::cout << "Trying to cover " << GR << "\n";
     // Step 1. Convert input to standard coordinates.
 
-#define INTPHASEWIDTH (((int64_t)1) << 60)
-#define TRUNCATIONERROR (((int64_t)1) << 10 )
-    Real bignum ( INTPHASEWIDTH );
     bool out_of_bounds = false;
     for ( int d = 0; d < dimension_; ++ d ) {
-      // Convert lower bounds to standard coordinates (i.e. [0,1] range)
-      region . lower_bounds [ d ] =
-        (GR . lower_bounds [ d ] - bounds_ . lower_bounds [ d ]) /
-        (bounds_ . upper_bounds [ d ] - bounds_ . lower_bounds [ d ]);
-      // Convert upper bounds to standard coordinates (i.e. [0,1] range)
-      region . upper_bounds [ d ] =
-        (GR . upper_bounds [ d ] - bounds_ . lower_bounds [ d ]) /
-        (bounds_ . upper_bounds [ d ] - bounds_ . lower_bounds [ d ]);
-      // Check if completely out of bounds
-      if (region . upper_bounds [ d ] < Real ( 0 ) ||
-          region . lower_bounds [ d ] > Real ( 1 ) )  {
+      if ( !cmgdb_detail::cover_interval (
+              GR . lower_bounds [ d ], GR . upper_bounds [ d ],
+              bounds_ . lower_bounds [ d ], width [ d ], LB [ d ], UB [ d ] ) ) {
         out_of_bounds = true;
         break;
       }
-      //std::cout << "dim " << d << ": [" << region . lower_bounds [ d ] << ", " << region . upper_bounds [ d ] << "]\n";
-      if ( region . lower_bounds [ d ] < Real ( 0 ) ) 
-        region . lower_bounds [ d ] = Real ( 0 );
-      if ( region . lower_bounds [ d ] > Real ( 1 ) )
-        region . lower_bounds [ d ] = Real ( 1 );
-      if ( region . upper_bounds [ d ] < Real ( 0 ) )
-        region . upper_bounds [ d ] = Real ( 0 );
-      if ( region . upper_bounds [ d ] > Real ( 1 ) )
-        region . upper_bounds [ d ] = Real ( 1 );
-
-      // Convert to integer coordinates
-      LB [ d ] = (int64_t) ( bignum * region . lower_bounds [ d ] ) - TRUNCATIONERROR;
-      UB [ d ] = (int64_t) ( bignum * region . upper_bounds [ d ] ) + TRUNCATIONERROR;
-      if ( LB [ d ] < 0 ) LB [ d ] = 0;
-      if ( UB [ d ] > INTPHASEWIDTH ) UB [ d ] = INTPHASEWIDTH;
     }
     if ( out_of_bounds ) continue;
     // Step 2. Perform DFS on the Grid tree, recursing whenever we have intersection,
@@ -816,7 +813,7 @@ TreeGrid::coverAccept ( const RectGeo & visitor ) const  {
 
     for ( int d = 0; d < dimension_; ++ d ) {
       NLB [ d ] = 0;
-      NUB [ d ] = INTPHASEWIDTH;
+      NUB [ d ] = cmgdb_detail::phase_width;
     }
     //std::cout << "C\n";
     

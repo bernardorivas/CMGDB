@@ -17,6 +17,7 @@ using namespace cimg_library;
 
 #include "GraphTheory.h"
 #include "join.h"
+#include "PointerGrid.h"
 #include "MapGraph.h"
 
 #include <ctime>
@@ -277,6 +278,12 @@ ConstructMorseGraph (std::shared_ptr<Grid> master_grid,
         for ( size_t i = 0 ; i < NC; ++ i ) {
           grid_family . push_back ( MD -> children () [ i ] -> grid () );
         }
+        if ( MD == root && MD -> grid () == master_grid ) {
+          // Every child was spurious and already includes its descendants.
+          // Do this join once, below, without modifying an input mid-tour.
+          grids . swap ( grid_family );
+          break;
+        }
         join ( MD -> grid (), grid_family . begin(), grid_family . end () );
       }
 
@@ -348,7 +355,11 @@ ConstructMorseGraph (std::shared_ptr<Grid> master_grid,
       }
     } 
   }
-  join ( master_grid, grids . begin (), grids . end () );
+  // On a fixed subdivision the phase space is already the entire join.
+  // A filtered-out child can still contribute a finer grid, even at Min=0.
+  if ( grids . size () != 1 || grids . front () != master_grid ) {
+    join ( master_grid, grids . begin (), grids . end () );
+  }
   MG -> phaseSpace () = master_grid;
 }
 
@@ -361,7 +372,16 @@ Compute_Morse_Graph (MorseGraph * MG,
                      const unsigned int Max,
                      const unsigned int Limit,
                      MapGraphOptions options) {
-  for ( int i = 0; i < (int)Init; ++ i ) phase_space -> subdivide ();
+  // There are no geometry or map queries between the initial splits.
+  // Keep the tree compressed until all of them have been performed.
+  auto tree = dynamic_cast<PointerGrid *> ( phase_space . get () );
+  if ( tree && (int)Init > 1 ) {
+    std::shared_ptr<CompressedTreeGrid> compressed ( tree -> compress () );
+    for ( unsigned int i = 0; i < Init; ++ i ) compressed -> subdivide ();
+    tree -> assign ( compressed );
+  } else {
+    for ( int i = 0; i < (int)Init; ++ i ) phase_space -> subdivide ();
+  }
   Compute_Morse_Graph ( MG, phase_space, f, Min - Init, Max - Init, Limit, options );
 }
 
@@ -379,15 +399,18 @@ Compute_Morse_Graph (MorseGraph * MG,
   std::cout << "Compute_Morse_Graph. A phase_space -> size () == " << phase_space -> size () << "\n";
 #endif
 
-  std::shared_ptr<Grid> root_space ( (Grid *) (phase_space -> clone ()) );
-  
-  //std::cout << "Compute_Morse_Graph. root_space -> size () == " << root_space -> size () << "\n";
-  
-  MorseDecomposition * root = new MorseDecomposition ( root_space, 0 );
+  // The root is read-only during decomposition: spawn() subdivides clones
+  // of the components. TreeGrid::join collects all inputs before assigning
+  // the output, so the master can also be the root without a full grid copy.
+  std::shared_ptr<Grid> root_space = phase_space;
+  if ( !std::dynamic_pointer_cast<TreeGrid> ( phase_space ) ) {
+    root_space . reset ( phase_space -> clone () );
+  }
+  MorseDecomposition root ( root_space, 0 );
   
   //std::cout << "Compute_Morse_Graph. Calling ConstructMorseDecomposition\n";
   
-  ConstructMorseDecomposition (root,
+  ConstructMorseDecomposition (&root,
                                f,
                                Min,
                                Max,
@@ -395,14 +418,12 @@ Compute_Morse_Graph (MorseGraph * MG,
                                options);
   //std::cout << "Calling ConstructMorseGraph\n";
   // Stitch together Morse Graph from Decomposition Hierarchy
-  ConstructMorseGraph ( phase_space, MG, root, Min );
+  ConstructMorseGraph ( phase_space, MG, &root, Min );
 
 #ifdef CMG_VERBOSE
   std::cout << "Compute_Morse_Graph. B phase_space -> size () == " << phase_space -> size () << "\n";
 #endif
 
-  // Free memory used in decomposition hierarchy
-  delete root;
 #ifdef MEMORYBOOKKEEPING
 #ifdef CMG_VERBOSE
   std::cout << "Total Grid Memory (can be external) = " << max_grid_external_memory << "\n";

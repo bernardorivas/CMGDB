@@ -25,6 +25,9 @@
 #include "Grid.h"
 #include "Map.h"
 #include "RectGeo.h"
+#include "UniformTreeLayout.h"
+
+namespace cmgdb_detail { class CompactTransitionGraph; }
 
 /// struct MapGraphOptions
 ///    Controls whether (and how) a MapGraph stores the transition graph.
@@ -174,6 +177,12 @@ private:
   ///   Build the CSR cache unless the graph has more than max_cached_edges
   ///   edges (0: no limit). Return whether the graph is cached.
   bool try_build_cache ( uint64_t max_cached_edges );
+  // Share the transactional builder with the per-decomposition graph.
+  // Public MapGraph storage and its NumPy view stay 64-bit.
+  friend class cmgdb_detail::CompactTransitionGraph;
+  template <class Target>
+  bool fill_cache ( uint64_t max_cached_edges, std::vector<uint64_t> & output_offsets,
+                    std::vector<Target> & output_edges ) const;
   // Private data
   std::shared_ptr<const Grid> grid_;
   std::shared_ptr<const Map> f_;
@@ -433,6 +442,14 @@ MapGraph::try_build_cache ( uint64_t max_cached_edges ) {
     explicit BuildingGuard ( bool & f ) : flag ( f ) { flag = true; }
     ~BuildingGuard ( void ) { flag = false; }
   } guard ( building_ );
+  cached_ = fill_cache ( max_cached_edges, csr_offsets_, csr_edges_ );
+  return cached_;
+}
+
+template <class Target>
+inline bool
+MapGraph::fill_cache ( uint64_t max_cached_edges, std::vector<uint64_t> & output_offsets,
+                       std::vector<Target> & output_edges ) const {
   const uint64_t n = num_vertices ();
 
   // Opt-in hard limits and the up-front reservation hint.
@@ -465,7 +482,7 @@ MapGraph::try_build_cache ( uint64_t max_cached_edges ) {
     throw std::runtime_error ( message . str () );
   }
   const size_t maximum_edge_capacity = std::min (
-    hard_max_edges, ( hard_max_cache_bytes - offset_bytes ) / sizeof ( Vertex ) );
+    hard_max_edges, ( hard_max_cache_bytes - offset_bytes ) / sizeof ( Target ) );
   const bool hard_limited =
     maximum_edge_capacity != std::numeric_limits<size_t>::max ();
   // The soft limit: past it the cache is abandoned, so the edge array never
@@ -481,23 +498,23 @@ MapGraph::try_build_cache ( uint64_t max_cached_edges ) {
   // is complete, so an abandoned or failed build (a hard limit, a map that
   // raises) leaves the graph lazy and untouched.
   std::vector<uint64_t> offsets;
-  std::vector<Vertex> edges;
+  std::vector<Target> edges;
 
   // Raise before a row would take the CSR past a hard limit, and return
   // false (abandon the cache) before it would take it past max_cached_edges,
   // so the edge array never holds more than that, whatever the chunk size.
   // The capacity is grown here, geometrically but clipped to these limits,
   // so that the vector's own doubling cannot overshoot them.
-  const auto append_row = [ & ] ( const std::vector<Vertex> & targets ) {
+  const auto prepare_row = [ & ] ( size_t count ) {
     const size_t edge_count = edges . size ();
-    if ( targets . size () > hard_max_edges or
-         edge_count > hard_max_edges - targets . size () ) {
+    if ( count > hard_max_edges or
+         edge_count > hard_max_edges - count ) {
       std::ostringstream message;
       message << "MapGraph edge count would exceed "
               << "CMGDB_MAPGRAPH_HARD_MAX_EDGES=" << hard_max_edges;
       throw std::runtime_error ( message . str () );
     }
-    const size_t required = edge_count + targets . size ();
+    const size_t required = edge_count + count;
     if ( hard_limited and required > maximum_edge_capacity ) {
       std::ostringstream message;
       message << "MapGraph CSR needs at least " << required
@@ -517,7 +534,18 @@ MapGraph::try_build_cache ( uint64_t max_cached_edges ) {
       }
       edges . reserve ( std::min ( grown, edge_capacity_limit ) );
     }
-    edges . insert ( edges . end (), targets . begin (), targets . end () );
+    return true;
+  };
+  const auto append_row = [ & ] ( const std::vector<Vertex> & targets ) {
+    if ( !prepare_row ( targets . size () ) ) return false;
+    if constexpr ( sizeof ( Target ) < sizeof ( Vertex ) ) {
+      for ( Vertex target : targets ) {
+        if ( target >= n ) throw std::logic_error ( "MapGraph target is out of range" );
+        edges . push_back ( static_cast<Target> ( target ) );
+      }
+    } else {
+      edges . insert ( edges . end (), targets . begin (), targets . end () );
+    }
     offsets . push_back ( edges . size () );
     return true;
   };
@@ -535,6 +563,7 @@ MapGraph::try_build_cache ( uint64_t max_cached_edges ) {
   bool use_batch = f_ -> has_batch () && n > 0 &&
     ( std::dynamic_pointer_cast<RectGeo> ( grid_ -> geometry ( (Vertex) 0 ) ) != nullptr );
 
+  const auto layout = use_batch ? cmgdb_detail::UniformTreeLayout::make ( *grid_ ) : nullptr;
   const uint64_t chunk = options_ . chunk_size > 0 ? options_ . chunk_size : n;
   std::vector<double> rects;
   std::vector<double> images;
@@ -545,18 +574,24 @@ MapGraph::try_build_cache ( uint64_t max_cached_edges ) {
       // Gather rectangle bounds for this chunk into a flat buffer.
       const uint64_t count = stop - start;
       uint64_t dim = 0;
-      rects . clear ();
-      for ( uint64_t v = start; v < stop; ++ v ) {
-        std::shared_ptr<RectGeo> rect =
-          std::dynamic_pointer_cast<RectGeo> ( grid_ -> geometry ( (Vertex) v ) );
-        if ( not rect ) {
-          throw std::logic_error ( "MapGraph::build_cache. Mixed geometry types in grid.\n" );
+      if ( layout ) {
+        dim = layout -> dimension ();
+        rects . resize ( 2 * dim * count );
+        layout -> geometry ( start, stop, rects . data () );
+      } else {
+        rects . clear ();
+        for ( uint64_t v = start; v < stop; ++ v ) {
+          std::shared_ptr<RectGeo> rect =
+            std::dynamic_pointer_cast<RectGeo> ( grid_ -> geometry ( (Vertex) v ) );
+          if ( not rect ) {
+            throw std::logic_error ( "MapGraph::build_cache. Mixed geometry types in grid.\n" );
+          }
+          dim = rect -> dimension ();
+          rects . insert ( rects . end (), rect -> lower_bounds . begin (),
+                           rect -> lower_bounds . end () );
+          rects . insert ( rects . end (), rect -> upper_bounds . begin (),
+                           rect -> upper_bounds . end () );
         }
-        dim = rect -> dimension ();
-        rects . insert ( rects . end (), rect -> lower_bounds . begin (),
-                         rect -> lower_bounds . end () );
-        rects . insert ( rects . end (), rect -> upper_bounds . begin (),
-                         rect -> upper_bounds . end () );
       }
       // One map evaluation for the whole chunk.
       f_ -> batch_map ( rects, count, dim, images );
@@ -564,6 +599,13 @@ MapGraph::try_build_cache ( uint64_t max_cached_edges ) {
       RectGeo image ( dim );
       for ( uint64_t i = 0; i < count; ++ i ) {
         const double * bounds = images . data () + i * 2 * dim;
+        cmgdb_detail::UniformTreeLayout::Range range {};
+        if ( layout && layout -> ranges ( bounds, range ) ) {
+          if ( !prepare_row ( range . count ) ) return false;
+          layout -> append ( range, edges );
+          offsets . push_back ( edges . size () );
+          continue;
+        }
         for ( uint64_t d = 0; d < dim; ++ d ) {
           image . lower_bounds [ d ] = bounds [ d ];
           image . upper_bounds [ d ] = bounds [ dim + d ];
@@ -599,9 +641,8 @@ MapGraph::try_build_cache ( uint64_t max_cached_edges ) {
       }
     }
   }
-  csr_offsets_ . swap ( offsets );
-  csr_edges_ . swap ( edges );
-  cached_ = true;
+  output_offsets . swap ( offsets );
+  output_edges . swap ( edges );
   return true;
 }
 

@@ -6,6 +6,7 @@
 #define CHOMP_CUBICALCOMPLEX_H
 
 #include <algorithm>
+#include <bitset>
 #include <iostream>
 #include <cstdlib>
 #include <vector>
@@ -23,42 +24,33 @@
 #include "chomp/Rect.h"
 #include "chomp/Prism.h"
 
-// Define popcount for Windows
-// Use the naive solution for now (below are other possible options)
-// https://graphics.stanford.edu/~seander/bithacks.html#CountBitsSetKernighan
-// The builtin function seems to be just about twice as fast on average
-#if defined(_WIN32) || defined(_WIN64)
-int __builtin_popcount ( uint64_t x ) {
-  // Count the number of set bits in x
-  unsigned int c; // c accumulates the total set bits in x
-  for ( c = 0; x; c++ ) {
-    x &= x - 1; // clear the least significant set bit
-  }
-  return c;
-}
-#endif
-
-// This needs C++20
-// #if defined(_WIN32) || defined(_WIN64)
-//   #include <bit>
-//   #define __builtin_popcount std::popcount
-// #endif
-
-// Using the MSVC provided method
-// #ifdef _MSC_VER
-//   #include <intrin.h>
-//   #define __builtin_popcount __popcnt64
-// #endif
-
 namespace chomp {
 
   /*******************************
    *      CUBICAL COMPLEX        *
    *******************************/
-  class CubicalComplex : public Complex {
+  namespace detail {
+    // Keep the generic CHomP index for sparsely scattered addresses and
+    // incremental insertions. Finalized compact complexes only need its
+    // forward vectors, with the inverse stored by address page.
+    struct CubicalIndex : Complex {
+      CHOMP_COMPLEX(uint64_t)
+    };
+  }
+
+  class CubicalComplex : public detail::CubicalIndex {
   public:
-    // Cell type: uint64_t
-    CHOMP_COMPLEX(uint64_t)
+    using Complex::boundary;
+    using Complex::coboundary;
+    void insertCell(const Cell& cell, int dim) {
+      clearLookup();
+      detail::CubicalIndex::insertCell(cell, dim);
+    }
+    Index cellToIndex(const Cell& cell, int dim) const {
+      if (cell_pages_.empty()) return detail::CubicalIndex::cellToIndex(cell, dim);
+      if (dim != degreeOf(cell)) return size(dim);
+      return presentCellIndex(cell, dim);
+    }
     /*******************************
      *      COMPLEX INTERFACE      *
      *******************************/
@@ -176,7 +168,30 @@ namespace chomp {
     std::vector<uint64_t> dimension_sizes_; 
     std::vector<uint64_t> jump_values_; 
     boost::unordered_set < uint64_t > cells_;
-    std::vector<uint32_t> dense_cell_indices_;
+    // The directory maps 64 consecutive addresses to a contiguous block of
+    // degree-local indices. Empty pages occupy only one directory entry.
+    std::vector<uint32_t> cell_pages_, dense_cell_indices_;
+    static constexpr unsigned page_bits = 6;
+    static constexpr uint64_t page_size = uint64_t{1} << page_bits;
+    void clearLookup() {
+      if (!cell_pages_.empty()) {
+        // A post-finalize edit needs the mutable tables again. Reconstruct
+        // them from the forward vectors without changing any existing IDs.
+        std::vector<uint32_t>().swap(cell_pages_);
+        std::vector<uint32_t>().swap(dense_cell_indices_);
+        cells_.reserve(size());
+        CCindexes_.resize(CCcells_.size());
+        for (size_t d = 0; d < CCcells_.size(); ++d) {
+          auto& cells = CCcells_[d];
+          CCindexes_[d].reserve(cells.size());
+          for (size_t i = 0; i < cells.size(); ++i) {
+            cells_.insert(cells[i]);
+            CCindexes_[d].emplace(cells[i], i);
+          }
+        }
+      }
+      index_matches_cells_ = false;
+    }
     bool index_matches_cells_ = false;
     static constexpr uint32_t missing_dense_cell = std::numeric_limits<uint32_t>::max();
     std::vector<bool> periodic_;
@@ -185,6 +200,9 @@ namespace chomp {
     uint64_t neighborAddress ( uint64_t address, int axis, bool upper ) const;
     Index presentCellIndex ( uint64_t address, int degree ) const;
     uint64_t mask_;
+    int degreeOf(uint64_t address) const {
+      return static_cast<int>(std::bitset<64>(address & mask_).count());
+    }
     Rect bounds_;
     //std::vector<bool> bitmap_;
     template < class InsertIterator >
@@ -303,13 +321,16 @@ namespace chomp {
   }
 
   inline Index CubicalComplex::presentCellIndex ( uint64_t address, int degree ) const {
-    if (!dense_cell_indices_.empty()) {
-      if (address < dense_cell_indices_.size() && dense_cell_indices_[address] != missing_dense_cell)
-        return dense_cell_indices_[address];
-      return size(degree);
+    if (!cell_pages_.empty()) {
+      const auto page = address >> page_bits;
+      if (page >= cell_pages_.size() || cell_pages_[page] == missing_dense_cell)
+        return size(degree);
+      const auto slot = cell_pages_[page] + (address & (page_size - 1));
+      const auto index = dense_cell_indices_[slot];
+      return index == missing_dense_cell ? size(degree) : index;
     }
     if (!index_matches_cells_ && !bitmap(address)) return size(degree);
-    return cellToIndex(address, degree);
+    return detail::CubicalIndex::cellToIndex(address, degree);
   }
   
   inline void CubicalComplex::boundary ( Chain * output, const Index input, int dim ) const {
@@ -509,8 +530,7 @@ namespace chomp {
   
   
   inline void CubicalComplex::initialize ( const std::vector<uint64_t> & user_dimension_sizes ) {
-    dense_cell_indices_.clear();
-    index_matches_cells_ = false;
+    clearLookup();
     dimension () = user_dimension_sizes . size ();
     periodic_ . resize ( dimension (), false );
     dimension_sizes_ . resize ( dimension (), 0 );
@@ -553,6 +573,23 @@ namespace chomp {
   inline std::vector < CubicalComplex::Cell >
   CubicalComplex::fullCube ( const std::vector<uint64_t> & cube_coordinates ) const {
     std::vector < CubicalComplex::Cell > result;
+    // For non-periodic cubes all upper faces are in the padded lattice.
+    // Enumerate the same masks as the general path, without alias divisions.
+    if (dimension() == 3 && !hasPeriodicAxis() &&
+        cube_coordinates[0] < dimension_sizes_[0] - 2 &&
+        cube_coordinates[1] < dimension_sizes_[1] - 2 &&
+        cube_coordinates[2] < dimension_sizes_[2] - 2) {
+      result.reserve(27);
+      const auto start = cubeToAddress(cube_coordinates);
+      for (unsigned m = 0; m < 8; ++m) {
+        auto address = start;
+        for (int d = 0; d < 3; ++d)
+          if (!(m & (1u << d))) address += jump_values_[d] << 3;
+        for (unsigned face = 0; face <= m; ++face)
+          if (!(face & ~m)) result.push_back(address | face);
+      }
+      return result;
+    }
     std::vector<uint64_t> neighbor_coordinates( dimension (), 0);
     /* Calculate the number of the read cube */
     uint64_t full_cube_number = 0;
@@ -600,7 +637,7 @@ namespace chomp {
     std::vector < CubicalComplex::Cell > cubecells = fullCube ( cube_coordinates );
     std::vector < std::vector < Index > > result ( dimension () + 1 );
     BOOST_FOREACH ( Cell address, cubecells ) {
-      int dim = __builtin_popcount ( mask_ & address );
+      int dim = degreeOf(address);
       const auto index = presentCellIndex(address, dim);
       if (index >= size(dim)) {
         std::cout << "The address " << address << " does not hold a cell.\n";
@@ -617,8 +654,7 @@ namespace chomp {
     //BOOST_FOREACH ( uint64_t x, cube_coordinates ) std::cout << x << " ";
     //std::cout << "\n";
     std::vector < CubicalComplex::Cell > full_cube_cells = fullCube ( cube_coordinates );
-    dense_cell_indices_.clear();
-    index_matches_cells_ = false;
+    clearLookup();
     BOOST_FOREACH ( const Cell & cell, full_cube_cells ) {
     //std::cout << "   addFullCube: adding " << cell << "\n";
       cells_.insert(cell);
@@ -627,44 +663,75 @@ namespace chomp {
   
   inline void CubicalComplex::removeFullCube ( const std::vector<uint64_t> & cube_coordinates ) {
     std::vector < CubicalComplex::Cell > full_cube_cells = fullCube ( cube_coordinates );
-    dense_cell_indices_.clear();
-    index_matches_cells_ = false;
+    clearLookup();
     for (Cell cell : full_cube_cells) cells_.erase(cell);
   } /* CubicalComplex::removeFullCube */
   
   inline void CubicalComplex::finalize ( void ) {
+    if (index_matches_cells_) return;
     uint64_t last_address = 0;
+    std::vector<size_t> counts(dimension() + 1);
     for (uint64_t address : cells_) {
-      insertCell(address, __builtin_popcount(address & mask_));
+      ++counts[degreeOf(address)];
       last_address = std::max(last_address, address);
     }
-    index_matches_cells_ = size() == cells_.size();
-    // Dense grids trade a bounded address table for hash lookups in
-    // every boundary and coboundary call. Sparse grids keep the hash index.
-    constexpr uint64_t max_dense_entries = uint64_t{64} * 1024 * 1024;
-    if (last_address < max_dense_entries && last_address / 8 < cells_.size() &&
-        size() < missing_dense_cell) {
-      dense_cell_indices_.assign(last_address + 1, missing_dense_cell);
+    // Bound auxiliary storage even when the ambient grid is enormous.
+    // A previously indexed complex retains the generic append-only index.
+    constexpr uint64_t max_entries = uint64_t{64} * 1024 * 1024;
+    const auto pages = (last_address >> page_bits) + 1;
+    if (size() == 0 && pages <= cells_.size() && pages <= max_entries &&
+        cells_.size() < missing_dense_cell) {
+      std::vector<uint32_t> directory(pages, missing_dense_cell);
+      const auto limit = std::min<uint64_t>(max_entries, 4ULL * cells_.size());
+      uint64_t entries = 0;
       for (uint64_t address : cells_) {
-        const int degree = __builtin_popcount(address & mask_);
-        dense_cell_indices_[address] = static_cast<uint32_t>(cellToIndex(address, degree));
+        auto& start = directory[address >> page_bits];
+        if (start != missing_dense_cell) continue;
+        start = static_cast<uint32_t>(entries);
+        entries += page_size;
+        if (entries > limit) break;
       }
+      if (entries <= limit) {
+        dense_cell_indices_.assign(entries, missing_dense_cell);
+        cell_pages_.swap(directory);
+      }
+    }
+    // Both paths index cells in exactly the same iteration order. Changing
+    // this order would change the reduction, chain lifts and generator bases.
+    CCcells_.resize(counts.size());
+    for (size_t d = 0; d < counts.size(); ++d) CCcells_[d].reserve(counts[d]);
+    if (!cell_pages_.empty()) {
+      sizes_.assign(counts.begin(), counts.end());
+      for (uint64_t address : cells_) {
+        auto& cells = CCcells_[degreeOf(address)];
+        const auto offset = cell_pages_[address >> page_bits];
+        dense_cell_indices_[offset + (address & (page_size - 1))] =
+          static_cast<uint32_t>(cells.size());
+        cells.push_back(address);
+      }
+      index_matches_cells_ = true;
+      boost::unordered_set<uint64_t>().swap(cells_);
+    } else {
+      CCindexes_.resize(counts.size());
+      for (size_t d = 0; d < counts.size(); ++d) CCindexes_[d].reserve(counts[d]);
+      for (uint64_t address : cells_)
+        detail::CubicalIndex::insertCell(address, degreeOf(address));
+      index_matches_cells_ = size() == cells_.size();
     }
   } /* CubicalComplex::finalize */
   
   inline bool CubicalComplex::bitmap ( const uint64_t address ) const {
-    if ( cells_ . count ( address ) != 0 ) return true;
-    return false;
+    if (cell_pages_.empty()) return cells_.count(address) != 0;
+    const auto degree = degreeOf(address);
+    return presentCellIndex(address, degree) < size(degree);
   }
   inline void CubicalComplex::insert ( const uint64_t address ) {
-    dense_cell_indices_.clear();
-    index_matches_cells_ = false;
+    clearLookup();
     cells_ . insert ( address );
   }
   
   inline void CubicalComplex::erase ( const uint64_t address ) {
-    dense_cell_indices_.clear();
-    index_matches_cells_ = false;
+    clearLookup();
     cells_ . erase ( address );
   }
   

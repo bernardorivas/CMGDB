@@ -104,13 +104,14 @@ def test_batched_matches_scalar_adaptive(scalar_reference):
     assert conley_signature(morse_graph, map_graph) == scalar_reference
 
 
-def test_batched_matches_scalar_small_chunks(scalar_reference):
+@pytest.mark.parametrize("chunk_size", [0, 1, 3, 100])
+def test_batched_matches_scalar_small_chunks(scalar_reference, chunk_size):
     # Chunk boundaries inside the Conley phase's gathered evaluations must
     # not affect the result.
     model = build_model(F_scalar)
     model.set_batch_map(F_batch)
     morse_graph, map_graph = CMGDB.ComputeConleyMorseGraph(
-        model, batch_chunk_size=100)
+        model, batch_chunk_size=chunk_size)
     assert conley_signature(morse_graph, map_graph) == scalar_reference
 
 

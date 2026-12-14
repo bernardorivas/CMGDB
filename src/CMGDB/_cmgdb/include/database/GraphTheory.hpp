@@ -11,6 +11,7 @@
 #include "boost/unordered_set.hpp"
 #include "boost/unordered_map.hpp"
 #include "boost/foreach.hpp"
+#include "boost/range/iterator_range.hpp"
 #include "MapGraph.h"
 
 #define DEBUGPRINT if(0)
@@ -34,19 +35,34 @@ uint64_t graph_memory = 0;
 uint64_t max_graph_memory = 0;
 #endif
 
-inline void
-computeMorseSetsAndReachability (std::vector< std::shared_ptr<Grid> > * output,
-                                 std::vector<std::vector<unsigned int> > * reach,
-                                 std::shared_ptr<const Grid> G,
-                                 std::shared_ptr<const Map> f,
-                                 MapGraphOptions options ) {
-  // Structural intent: with options.cache the transition graph is computed
-  // once here (inside the MapGraph constructor) and shared by the strong
-  // component and reachability passes below, so the map f is evaluated at
-  // most once per grid element per subdivision level.
-  MapGraph mapgraph ( G, f, options );
-  // Produce Strong Components and Reachability
-  std::vector < std::deque < Grid::GridElement > > components;
+namespace cmgdb_detail {
+
+// Only the targets in a cached row need to fit in 32 bits. The number of
+// edges can be much larger, and component members remain GridElement IDs.
+class CompactTransitionGraph {
+  std::vector<uint64_t> offsets_;
+  std::vector<uint32_t> edges_;
+
+public:
+  using Vertex = Grid::GridElement;
+  using size_type = Grid::size_type;
+
+  bool build ( const MapGraph & source ) {
+    if ( source . num_vertices () > ( uint64_t ( 1 ) << 32 ) ) return false;
+    return source . fill_cache ( source . options_ . max_cached_edges, offsets_, edges_ );
+  }
+  bool has_cache () const { return true; }
+  size_type num_vertices () const { return offsets_ . size () - 1; }
+  auto adjacency_span ( Vertex v ) const {
+    return boost::make_iterator_range ( edges_ . begin () + offsets_ [ v ],
+                                        edges_ . begin () + offsets_ [ v + 1 ] );
+  }
+};
+
+template <class Graph>
+void decompose_graph ( std::vector<std::deque<Grid::GridElement>> & components,
+                       std::vector<std::vector<unsigned int>> * reach,
+                       const Graph & mapgraph ) {
   std::deque < Grid::size_type > topological_sort;
   computeStrongComponents ( &components, mapgraph, &topological_sort );
 #ifdef CMG_VERBOSE
@@ -56,8 +72,40 @@ computeMorseSetsAndReachability (std::vector< std::shared_ptr<Grid> > * output,
   }
 #endif
 #ifndef NO_REACHABILITY
-  computeReachability ( reach, components, mapgraph, topological_sort );
+  // The sole cyclic component can only reach itself. A lazy graph
+  // keeps the usual traversal and its map callback behavior.
+  if ( mapgraph . has_cache () && components . size () == 1 ) {
+    *reach = { { 0 } };
+  } else {
+    computeReachability ( reach, components, mapgraph, topological_sort );
+  }
 #endif
+}
+
+} // namespace cmgdb_detail
+
+inline void
+computeMorseSetsAndReachability (std::vector< std::shared_ptr<Grid> > * output,
+                                 std::vector<std::vector<unsigned int> > * reach,
+                                 std::shared_ptr<const Grid> G,
+                                 std::shared_ptr<const Map> f,
+                                 MapGraphOptions options ) {
+  std::vector<std::deque<Grid::GridElement>> components;
+  // Dispatch once per graph. Both traversals read the same CSR in place,
+  // and its storage is released before constructing the component subgrids.
+  if ( options . cache && G -> size () <= ( uint64_t ( 1 ) << 32 ) ) {
+    options . cache = false;
+    MapGraph lazy ( G, f, options );
+    cmgdb_detail::CompactTransitionGraph compact;
+    if ( compact . build ( lazy ) ) {
+      cmgdb_detail::decompose_graph ( components, reach, compact );
+    } else {
+      // A soft edge limit abandoned the cache. Do not repeat the build.
+      cmgdb_detail::decompose_graph ( components, reach, lazy );
+    }
+  } else {
+    cmgdb_detail::decompose_graph ( components, reach, MapGraph ( G, f, options ) );
+  }
   // Create output grids
   output -> clear ();
   BOOST_FOREACH ( const std::deque<Grid::GridElement> & component, components ) {
@@ -137,7 +185,7 @@ void computeStrongComponents (std::vector<std::deque<typename Graph::Vertex> > *
             ++ n;
             auto W =  G . adjacency_span ( u );
 #ifdef MEMORYBOOKKEEPING
-            graph_memory += sizeof(Vertex) * (1 + W . size ());
+            graph_memory += sizeof(Vertex) + sizeof(*W . begin ()) * W . size ();
 #endif
             E += W . size ();
             for ( int64_t w : W ) {
