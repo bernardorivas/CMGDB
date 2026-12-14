@@ -23,6 +23,35 @@ python benchmarks/benchmark.py --scenario leslie2d_python --repeat 5
 Exit code is nonzero if any scenario fails validation, so the suite can
 gate CI.
 
+## Optional acceleration experiments
+
+The [Lorenz time-map benchmark](lorenz/README.md) profiles shared-corner
+RK4 integration, pruning, strongly connected components and reachability.
+It checks cell sets and the reduced order against full-grid CMGDB runs.
+The driver supports OpenMP and has separate [sampling](lorenz/adaptive/README.md)
+and [index](lorenz/certificate/README.md) experiments.
+Run `python benchmarks/torch_rk4.py --device auto` to compare the
+[Python time map](../docs/torch_box_map.md) on NumPy, Torch CPU and available CUDA devices.
+
+The [sparse 3D Leslie benchmark](leslie3d/README.md) searches for recurrent
+cells through depth 63. It includes a separate forward-closure check, a
+closed-set homology shortcut and comparisons with full-grid CMGDB runs.
+
+Run `python benchmarks/torch_cover.py --sweep` with PyTorch installed to
+compare sparse row offsets and ordered target IDs with the native cache.
+The sweep covers dimensions 1 through 4 at depths up to 16. It runs on CPU
+and also on CUDA when available. For timings, use
+`python benchmarks/torch_cover.py --depth 16 --repeat 5`. The timer starts
+with the image bounds already on the device and excludes transfers and the
+rest of the graph computation. This experimental implementation lives in
+the benchmark. For the production API for Torch point maps, see
+[TorchBoxMap](../docs/torch_box_map.md).
+
+Run `python benchmarks/parallelism.py` for CPU checks of packed reachability
+and exact arithmetic over the field with five elements. See the
+[algorithm notes](../docs/parallelism.md) for the interpretation of the
+edge counts.
+
 ## Scenarios
 
 The suite covers the main CMGDB usage modes on Leslie population models:

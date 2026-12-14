@@ -48,6 +48,13 @@ the native reachability queries, `ComputeConleyIndexForCells`, and
   complements upstream's `CMGDB.PrecomputedBoxMap` class with a uniform-grid
   layout, a reproducible `random` sampling mode, and memory-aware chunking of
   the lattice evaluation.
+- **Faster uniform-grid transitions** — a cached batch map on a complete,
+  nonperiodic 1D–4D tree computes covered cell ranges directly. The grid
+  retains its original cell IDs, ordered neighbors and boundary rules.
+- **Streaming Torch evaluation** — [`CMGDB.TorchBoxMap`](docs/torch_box_map.md)
+  evaluates neural maps or batches of ODE trajectories without storing a full
+  grid of point evaluations. PyTorch is optional. CPU execution has been
+  tested. CUDA and Apple MPS are experimental.
 - **Compact MapGraph checkpoints** — `MapGraph.csr_view()` exposes the native
   cached CSR as read-only zero-copy NumPy arrays, and
   `write_map_graph_csr_checkpoint(...)` atomically persists mmap-ready `int64`
@@ -179,11 +186,38 @@ demonstrate the fork-specific features, and
 and [Attractor_Cell_Sets.ipynb](examples/Attractor_Cell_Sets.ipynb) cover the
 Morse-graph lattice / nontrivial-graph / attractor-cell helpers.
 
+[3D maps and time maps](examples/ode_morse_graphs.md) runs the Leslie,
+Hénon and Ricker maps and four ODEs. Use
+`CMGDB.PlotMorseGraph(graph, morse_labels=True)` for labels such as
+`M(0) : (x⁴-1, 0, 0, 0)`.
+
 For background, see this
 [survey](http://chomp.rutgers.edu/Projects/survey/cmdbSurvey.pdf) and
 [talk](http://chomp.rutgers.edu/Projects/Databases_for_the_Global_Dynamics/software/LorentzCenterAugust2014.pdf).
 
 ## Performance options and the transition-graph cache
+
+For an existing vectorized map, register it with `model.set_batch_map`.
+CMGDB checks the tree structure when building each transition cache.
+Complete nonperiodic `PointerGrid` trees in 1–4 dimensions with depths
+1–32 use direct integer ranges for rectangular images. Pruned, mixed-depth
+and periodic grids use tree traversal. On an adaptive run the initial grid
+can qualify even if its descendants do not. Both paths enforce the cache
+limits below.
+
+For batched ODE integration, use `CMGDB.TorchBoxMap.rk4` with a vector field
+or `CMGDB.torch_rk4` with states already on the device.
+See the [Lorenz, Duffing and neural examples](docs/torch_box_map.md).
+Only map evaluation and box reduction use the selected device. The native
+grid, graph and Conley computations run on CPU. If a full lattice fits,
+compare with [precomputation](#precomputed-box-maps) to avoid evaluating
+shared corners repeatedly.
+
+> **GPU precision warning.** We have not verified CUDA or MPS results on
+> physical GPUs. The new Torch map and RK4 functions warn on first use of
+> each GPU backend. MPS requires `torch.float32`. A rounding difference
+> near a box boundary can change graph edges. Check fine-grid results
+> against a double-precision CPU run.
 
 `ComputeMorseGraph` and `ComputeConleyMorseGraph` return a pair `(morse_graph, map_graph)` and accept keyword arguments controlling the transition-graph machinery (the defaults are right for most runs):
 
@@ -333,10 +367,15 @@ runs out of memory, rather than being refused up front on a guess. Sizing the
 run is the caller's decision. Explicit hard limits are available when an
 application has a real resource budget, as described below.
 
-Budgeting is still worth doing: offsets use approximately `8 * (vertices + 1)`
-bytes and cached edges use `8 * edges` bytes, excluding temporary batch objects
-and `std::vector` growth overhead. A `2^24`-cell graph needs about 128 MiB for
-offsets; 64 edges per cell would add 8 GiB of edge storage.
+Offsets take `8 * (vertices + 1)` bytes. Temporary transition graphs used for
+Morse decomposition store each target in 4 bytes on grids with at most
+`2^32` vertices. Larger graphs and every public cached `MapGraph` use 8 bytes
+per target. The latter keeps the read-only `int64` views from `csr_view()`
+compatible. A `2^24`-cell graph with 64 edges per cell needs 128 MiB for
+offsets and 4 GiB for temporary targets, or 8 GiB for public targets.
+Allow extra space for buffer growth, grid data, callbacks and homology.
+Use `ComputeMorseGraphOnly` or `ComputeConleyMorseGraphOnly` when you only
+need the Morse graph.
 
 Two optional environment variables tune allocation. Neither refuses anything:
 
@@ -365,14 +404,14 @@ or append:
 
 - `CMGDB_MAPGRAPH_HARD_MAX_VERTICES` limits `V`;
 - `CMGDB_MAPGRAPH_HARD_MAX_EDGES` limits retained edges;
-- `CMGDB_MAPGRAPH_HARD_MAX_CACHE_BYTES` limits the `int64` offset array plus
-  native `uint64` edge-buffer capacity.
+- `CMGDB_MAPGRAPH_HARD_MAX_CACHE_BYTES` limits the offset array plus the
+  allocated target capacity at the actual target width of each cache.
 
 They are unset by default and accept nonnegative base-10 integers (zero is a
 real limit). The byte cap does not include the grid, Morse graph, callback
 state, or a transient scalar row / batch returned before CMGDB can count it.
 Checkpoint caps remain independent because an on-disk checkpoint can use
-`int32` targets even though the live native graph uses `uint64` targets.
+`int32` targets even when the returned graph uses `uint64` targets.
 
 For the measured 3-D level-24 graph (~1.096 billion edges) on a 48-GiB host:
 
@@ -381,7 +420,8 @@ CMGDB_MAPGRAPH_RESERVE_EDGES=1200000000 \
 python ...
 ```
 
-The 1.2-billion-edge reserve is about 8.94 GiB. The projected reservation
+The 1.2-billion-edge reserve is about 4.47 GiB for a temporary graph at this
+depth and 8.94 GiB for a returned graph. The projected reservation
 described above can still enlarge the buffer to twice the projected edge count
 after a chunk whose projection exceeds 1.2 billion; a `reserve_min_edges` above
 any projected edge count (for example `2**62`) turns it off.
