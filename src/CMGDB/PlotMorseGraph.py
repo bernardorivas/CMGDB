@@ -8,6 +8,8 @@ import matplotlib
 import matplotlib.pyplot as plt
 import graphviz
 
+from CMGDB.morse_graph_parser import _display_powers
+
 # Default color list, shared with derived_graph_plot for exact color parity.
 _DEFAULT_CLIST = ['#1f77b4', '#e6550d', '#31a354', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#7f7f7f',
                   '#bcbd22', '#80b1d3', '#ffffb3', '#fccde5', '#b3de69', '#fdae6b', '#6a3d9a', '#c49c94',
@@ -15,9 +17,16 @@ _DEFAULT_CLIST = ['#1f77b4', '#e6550d', '#31a354', '#d62728', '#9467bd', '#8c564
                   '#8dd3c7', '#b15928', '#e8cb32', '#9e9ac8', '#74c476', '#ff7f0e', '#9edae5', '#90d743',
                   '#e7969c', '#17becf', '#7b4173', '#8ca252', '#ad494a', '#8c6d31', '#a55194', '#00cc49']
 
-def PlotMorseGraph(morse_graph, cmap=None, clist=None, shape=None, margin=None):
+def PlotMorseGraph(morse_graph, cmap=None, clist=None, shape=None, margin=None, *,
+                   morse_labels=False):
     """Plot Morse graph using cmap as the colormap or clist
-       as a list of colors to make a colormap."""
+       as a list of colors to make a colormap.
+
+       Set morse_labels=True to display M(n) in place of the numeric vertex
+       label. Conley index annotations, when present, follow the label.
+       Powers of x use superscripts in the plot. The graph's annotations
+       retain ordinary polynomial notation.
+    """
     default_clist = _DEFAULT_CLIST
     # Cache graph structure once. MorseGraph.adjacencies() reconstructs the
     # complete transitive reduction on every call, which makes the historical
@@ -68,10 +77,12 @@ def PlotMorseGraph(morse_graph, cmap=None, clist=None, shape=None, margin=None):
         def vertex_label(v):
             """Return vertex label"""
             # Handle the case of annotations not present
-            annotations = getattr(graph, 'annotations', [])
-            if annotations and len(annotations(v)):
-                return str(v) + ' : (' + ', '.join(annotations(v)) + ')'
-            return str(v) # Just use index if no annotations
+            label = f'M({v})' if morse_labels else str(v)
+            annotations = getattr(graph, 'annotations', None)
+            index = annotations(v) if annotations else ()
+            if len(index):
+                return label + ' : (' + _display_powers(', '.join(index)) + ')'
+            return label
 
         # Make graphviz string
         gv = 'digraph {\n'

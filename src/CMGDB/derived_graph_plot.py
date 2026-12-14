@@ -30,7 +30,7 @@ import warnings
 import matplotlib
 import graphviz
 
-from CMGDB.morse_graph_parser import MorseGraph
+from CMGDB.morse_graph_parser import MorseGraph, _display_powers
 from CMGDB.morse_lattice import DerivedGraph
 from CMGDB.PlotMorseGraph import _DEFAULT_CLIST
 
@@ -48,7 +48,7 @@ def _vertex_label(v: int, raw: str | None) -> str:
     if not raw:
         return str(v)
     # Parsed MorseGraph labels already carry the "v : ..." prefix.
-    if re.match(rf"{v}\s*:", raw):
+    if raw == f"M({v})" or re.match(rf"(?:{v}|M\({v}\))\s*:", raw):
         return raw
     return f"{v} : {raw}"
 
@@ -119,7 +119,7 @@ def plot_derived_graph(graph: DerivedGraph | MorseGraph, cmap=None, clist=None,
 
     gv = 'digraph {\n'
     for v in graph.nodes:
-        label = _dot_escape(_vertex_label(v, graph.labels.get(v)))
+        label = _dot_escape(_display_powers(_vertex_label(v, graph.labels.get(v))))
         gv += (f'{v} [label="{label}", shape={shape}, style=filled, '
                f'fillcolor="{vertex_color(v)}", margin="{margin}"];\n')
     for group in (sinks, sources):

@@ -22,6 +22,26 @@ _EDGE_RE = re.compile(r'^\s*"?(\d+)"?\s*->\s*"?(\d+)"?\s*;?\s*$')
 _COLOR_RE = re.compile(r'fillcolor\s*=\s*"(#[0-9A-Fa-f]+)"')
 _LABEL_RE = re.compile(r'label\s*=\s*"([^"]*)"')
 
+# Keep quoted DOT labels readable by Graphviz and by the CMGDB parser.
+_EXPONENTS = "0123456789n"
+_SUPERSCRIPTS = "⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ"
+_TO_SUPER = str.maketrans(_EXPONENTS, _SUPERSCRIPTS)
+_FROM_SUPER = str.maketrans(_SUPERSCRIPTS, _EXPONENTS)
+
+
+def _display_powers(text: str) -> str:
+    """Typeset polynomial powers without changing the index data."""
+    return re.sub(r"(?<![A-Za-z])x\^([0-9]+|n)\b",
+                  lambda m: "x" + m[1].translate(_TO_SUPER), text)
+
+
+def _parse_powers(label: str) -> str:
+    """Recover ordinary polynomial notation from a plotted index tuple."""
+    if re.match(r"^(?:\d+|M\(\d+\))\s*:\s*\(", label):
+        return re.sub(rf"x([{_SUPERSCRIPTS}]+)",
+                      lambda m: "x^" + m[1].translate(_FROM_SUPER), label)
+    return label
+
 
 @dataclass
 class MorseGraph:
@@ -69,7 +89,7 @@ class MorseGraph:
                     colors[node_id] = cm.group(1)
                 lm = _LABEL_RE.search(attrs)
                 if lm:
-                    labels[node_id] = lm.group(1)
+                    labels[node_id] = _parse_powers(lm.group(1))
                 continue
             m = _EDGE_RE.match(line)
             if m:
