@@ -11,7 +11,7 @@ global dynamics of discrete dynamical systems.
 > prebuilt wheels are attached to the fork's GitHub releases, and the current
 > tree installs from source as shown below.
 >
-> **Conley index correction.** The source tree fixes an error that can change a computed index when homologous cycles have different chain representatives. The published `1.5.3+fork.9` wheels predate this fix. For affected computations, [install from source](#installation) and recompute the indices.
+> **Conley index correction.** Release `1.5.3+10` fixes an error that could change a computed index when homologous cycles had different chain representatives. If you used earlier wheels, [upgrade](#installation) and recompute affected indices.
 
 ## Overview
 
@@ -131,18 +131,17 @@ the native reachability queries, `ComputeConleyIndexForCells`, and
 
 ## Installation
 
-For the induced-map correction, use the source installation below in a fresh environment. The source and the last release currently share a version number, so the version alone cannot distinguish them.
-
 Prebuilt wheels are attached to each
 [fork release](https://github.com/bernardorivas/CMGDB/releases) for CPython
 3.11-3.13 on manylinux x86_64 and macOS arm64. To install the most recent
-release, `1.5.3+fork.9`:
+release, `1.5.3+10`:
 
-	pip install cmgdb==1.5.3+fork.9 \
-	  --find-links https://github.com/bernardorivas/CMGDB/releases/expanded_assets/v1.5.3%2Bfork.9
+	pip install cmgdb==1.5.3+10 \
+	  --find-links https://github.com/bernardorivas/CMGDB/releases/expanded_assets/v1.5.3%2B10
 
-The version pin selects this fork. The `--find-links` option tells pip where
-to find its wheels. Release `1.5.3+fork.9` reduces memory use in transition
+The version pin selects this fork. The `--find-links` option tells pip where to find its wheels. Release `1.5.3+10` follows `1.5.3+fork.9`. Update any exact pins to get the Conley index correction. The Python import remains `import CMGDB`.
+
+Release `1.5.3+fork.9` reduces memory use in transition
 graphs and cubical homology, speeds up uniform-grid computations, and adds
 streaming Torch maps and RK4 integration. CUDA and Apple MPS execution are
 experimental. The new 3D examples show how to plot the resulting Morse sets

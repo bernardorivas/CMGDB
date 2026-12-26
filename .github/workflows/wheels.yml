@@ -96,8 +96,7 @@ jobs:
           echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
 
       - name: Check that the wheels carry the tag's version
-        # A tag on a development commit would otherwise publish X+fork.N.dev0
-        # wheels that the release's ==X+fork.N pin cannot install.
+        # A release pin such as ==X+N cannot install X+N.dev0 wheels.
         run: |
           version="${{ steps.meta.outputs.version }}"
           for whl in dist/*.whl; do
