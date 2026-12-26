@@ -9,11 +9,9 @@ global dynamics of discrete dynamical systems.
 > v1.5.2) and adds a few performance and analysis features (see
 > [What this fork adds](#what-this-fork-adds)). It is not published to PyPI;
 > prebuilt wheels are attached to the fork's GitHub releases, and the current
-> tree installs from source as shown below. The mathematical output of the
-> inherited CMGDB algorithms is unchanged from upstream, except for the checks
-> that the fork adds to `ComputeConleyIndexForCells` and some Conley indices
-> that upstream leaves undefined, which the fork computes (see
-> [Undefined Conley indices](#undefined-conley-indices)).
+> tree installs from source as shown below.
+>
+> **Conley index correction.** The source tree fixes an error that can change a computed index when homologous cycles have different chain representatives. The published `1.5.3+fork.9` wheels predate this fix. For affected computations, [install from source](#installation) and recompute the indices.
 
 ## Overview
 
@@ -24,16 +22,13 @@ of each Morse set.
 
 ## What this fork adds
 
-Relative to upstream, this fork adds the following. Apart from the checks in
-`ComputeConleyIndexForCells` described below, none of it changes the Morse
-graph, the Conley indices that upstream computes, or the subdivision
-semantics.
 Batched map evaluation (`Model.set_batch_map`), the transition-graph cache,
 the native reachability queries, `ComputeConleyIndexForCells`, and
 `PrecomputedBoxMap` are upstream features; see
 [Performance options](#performance-options-and-the-transition-graph-cache) and
 [Precomputed box maps](#precomputed-box-maps).
 
+- **Induced maps on homology.** Both cubical index routines and `ComputeRelativeHomologyShiftClass` now compute coordinates modulo the incoming boundaries over $\mathbb{F}_5$. Earlier versions could lose an identity factor after a permutation of the coordinate axes. The [regression tests](tests/test_induced_homology.py) cover all six axis orders for three-dimensional examples and check Morse graph annotations. The fiber acyclicity checks are unchanged.
 - **Index-pair check in `ComputeConleyIndexForCells`** — for a cell set S,
   upstream's version computes the index from the pair X = cover(F(S)),
   A = X \ S whether or not that is an index pair. The fork's raises
@@ -135,6 +130,8 @@ the native reachability queries, `ComputeConleyIndexForCells`, and
   [Undefined Conley indices](#undefined-conley-indices).
 
 ## Installation
+
+For the induced-map correction, use the source installation below in a fresh environment. The source and the last release currently share a version number, so the version alone cannot distinguish them.
 
 Prebuilt wheels are attached to each
 [fork release](https://github.com/bernardorivas/CMGDB/releases) for CPython

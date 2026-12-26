@@ -94,11 +94,4 @@ within the `int64` range. `ComputeRelativeShiftClass` refuses it with
 `ComputeRelativeHomologyShiftClass` fails to allocate its matrices
 (`MemoryError`).
 
-`ComputeRelativeHomologyShiftClass` can return a wrong induced map, and hence
-a wrong shift class, when the coreduction Morse complex of the input is not
-minimal: its solve projects the images along a complement chosen by the Smith
-form of the generators rather than along the image of the boundary. With zero
-boundary both functions return the same result, and the induced matrix is the
-supplied one. With nonzero boundary the two functions choose different
-homology bases, so even where both are correct their induced matrices may
-differ by a change of basis.
+`ComputeRelativeHomologyShiftClass` uses CHomP's Morse generators. In each degree it solves `G H + B Y = Z` over `F_5`, where the columns of `G` represent those generators, `B` is the incoming Morse boundary, and `Z` contains the lowered images. It checks that each column of `Z - G H` is a boundary and raises `RuntimeError` if the homology coordinates are inconsistent or ambiguous. With zero boundary both functions return the supplied matrix. Otherwise their induced matrices can differ by a change of homology basis.

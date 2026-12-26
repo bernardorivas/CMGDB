@@ -9,6 +9,7 @@
 #include "chomp/SparseMatrix.h"
 #include "chomp/Chain.h"
 #include "chomp/Complex.h"
+#include "chomp/HomologyCoordinates.h"
 #include "chomp/SmithNormalForm.h"
 
 #undef Complex
@@ -58,6 +59,17 @@ inline Matrix chainsToMatrix ( const std::vector < std::pair < Chain, Ring > > &
     }
   }
   return result;
+}
+
+inline std::optional<Matrix> InducedHomologyMap(
+    const Complex& target, int degree,
+    const std::vector<std::pair<Chain, Ring>>& generators,
+    const std::vector<Chain>& images) {
+  if (generators.empty() && images.empty()) return Matrix(0, 0);
+  Matrix incoming;
+  BoundaryMatrix(&incoming, target, degree + 1);
+  return HomologyCoordinates(chainsToMatrix(generators, target, degree), incoming,
+                             chainsToMatrix(images, target, degree));
 }
 
 /// Solve AX = B for X over PID modules using Smith Normal Form

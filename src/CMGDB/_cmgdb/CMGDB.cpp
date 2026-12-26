@@ -209,9 +209,12 @@ ComputeRelativeHomologyShiftClass (
       images . push_back ( morse . lower ( mapped ) );
     }
 
-    const ChainMatrix basis = chomp::chainsToMatrix ( generators [ d ], morse, d );
-    const ChainMatrix mapped_basis = chomp::chainsToMatrix ( images, morse, d );
-    ChainMatrix induced_map = chomp::SmithSolve ( basis, mapped_basis );
+    auto map = chomp::InducedHomologyMap(morse, d, generators[d], images);
+    if (!map) {
+      throw std::runtime_error(
+        "internal error: no unique homology coordinates in dimension " + std::to_string(d));
+    }
+    const ChainMatrix& induced_map = *map;
     if ( induced_map . number_of_rows () != induced_map . number_of_columns () ) {
       throw std::runtime_error (
         "internal error: induced self-map on homology is not square" );

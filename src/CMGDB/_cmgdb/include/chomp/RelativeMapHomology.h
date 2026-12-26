@@ -30,11 +30,36 @@ namespace chomp {
 
 typedef std::vector < SparseMatrix < Ring > > RelativeMapHomology_t;
 
+inline int AppendInducedMaps(RelativeMapHomology_t* output, const MorseComplex& target,
+                             const Generators_t& generators,
+                             const std::vector<std::vector<Chain>>& images,
+                             int dimension, int cutoff) {
+  const auto start = output->size();
+  for (int d = 0; d <= target.dimension() && d != cutoff; ++d) {
+    auto map = InducedHomologyMap(target, d, generators[d], images[d]);
+    if (!map) {
+      output->resize(start);
+      return 3;
+    }
+#ifdef CMG_VERBOSE
+    if (map->number_of_rows() != 0) {
+      std::cout << "Dimension " << d << ":\n";
+      print_matrix(*map);
+    }
+#endif
+    output->push_back(std::move(*map));
+  }
+  for (int d = target.dimension() + 1; d <= dimension; ++d)
+    output->emplace_back(0, 0);
+  return 0;
+}
+
 /// RelativeMapHomology
 ///   The map that F induces from H(X, A) to H(Y, B), computed by lifting
 ///   each generator of H(X, A) through the fibers of the graph of F.
 ///   Returns 0 on success, 1 when a fiber is empty or fails its acyclicity
-///   check, and 2 when a fiber chain has no preboundary.
+///   check, 2 when a fiber chain has no preboundary, and 3 when the
+///   image cycles have no unique homology coordinates.
 ///
 ///   With project_images, an image that misses the phase space of `target`
 ///   in a direction that is not periodic is first projected onto it in
@@ -397,27 +422,13 @@ RelativeMapHomology (RelativeMapHomology_t * output,
   PRINT "RMH: Algebraic processing. \n";
 
  clock_t algebra_time_start = clock ();
-  // Loop through each Codomain Cycle
-  for ( int d = 0; d <= codomain_morse . dimension (); ++ d ) {
+  int cutoff = -1;
 #ifdef CONLEYINDEXCUTOFF
-    if ( d == CONLEYINDEXCUTOFF ) break;
+  cutoff = CONLEYINDEXCUTOFF;
 #endif
-    Matrix G = chainsToMatrix ( codomain_morse_gen [ d ], codomain_morse, d );
-    Matrix Z = chainsToMatrix ( codomain_cycles [ d ], codomain_morse, d );
-    Matrix MapHom = SmithSolve (G, Z);
-    //print_matrix (G);
-    //print_matrix (Z);
-    if ( MapHom . number_of_rows () != 0 ) {
-#ifdef CMG_VERBOSE
-      std::cout << "Dimension " << d << ":\n";
-      print_matrix (MapHom);
-#endif
-    }
-    output -> push_back ( MapHom );
-  }
-  for ( int d = codomain_morse . dimension () + 1; d <= D; ++ d ) {
-    output -> push_back ( Matrix (0, 0) );
-  }
+  const int status = AppendInducedMaps(output, codomain_morse, codomain_morse_gen,
+                                       codomain_cycles, D, cutoff);
+  if (status != 0) return status;
   double algebra_time = ((double)(clock()-algebra_time_start)/(double)CLOCKS_PER_SEC);
   double total_time = ((double)(clock()-total_time_start)/(double)CLOCKS_PER_SEC);
 
@@ -765,22 +776,7 @@ int RelativeSelfMapHomology (RelativeMapHomology_t * output,
     return 1;
   }
 
-  // Loop through each Codomain Cycle
-  for ( int d = 0; d <= codomain_morse . dimension (); ++ d ) {
-    Matrix G = chainsToMatrix ( codomain_morse_gen [ d ], codomain_morse, d );
-    Matrix Z = chainsToMatrix ( codomain_cycles [ d ], codomain_morse, d );
-    Matrix MapHom = SmithSolve (G, Z);
-    // if ( MapHom . number_of_rows () != 0 ) {
-    //   std::cout << "Dimension " << d << std::endl;
-    //   print_matrix (MapHom);
-    // }
-    output -> push_back ( MapHom );
-  }
-  for ( int d = codomain_morse . dimension () + 1; d <= D; ++ d ) {
-    output -> push_back ( Matrix (0, 0) );
-  }
-
-  return 0;
+  return AppendInducedMaps(output, codomain_morse, codomain_morse_gen, codomain_cycles, D, -1);
 }
 
 } // namespace chomp

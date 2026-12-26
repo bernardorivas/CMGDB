@@ -7,13 +7,21 @@ import pytest
 
 
 def test_cubical_fiber_geometry(tmp_path):
+    _run_header_test(tmp_path, "test_conley_fiber_geometry")
+
+
+def test_homology_coordinates(tmp_path):
+    _run_header_test(tmp_path, "test_homology_coordinates")
+
+
+def _run_header_test(tmp_path, stem):
     compiler = shutil.which("c++")
     if compiler is None:
         pytest.skip("requires a C++17 compiler")
     repo = Path(__file__).resolve().parents[1]
-    source = repo / "tests" / "cpp" / "test_conley_fiber_geometry.cpp"
+    source = repo / "tests" / "cpp" / f"{stem}.cpp"
     headers = repo / "src" / "CMGDB" / "_cmgdb" / "include"
-    executable = tmp_path / "test_conley_fiber_geometry"
+    executable = tmp_path / stem
     include_paths = [headers, Path("/opt/homebrew/include")]
     for name in ("BOOST_ROOT", "CONDA_PREFIX"):
         if root := os.environ.get(name):
